@@ -160,6 +160,23 @@ namespace
     return true;
   }
 
+  size_t writeOtaPayload(const uint8_t *data, size_t length)
+  {
+    std::array<uint8_t, 512> buffer;
+    size_t written = 0;
+    while (written < length)
+    {
+      const size_t remaining = length - written;
+      const size_t chunkLength = remaining < buffer.size() ? remaining : buffer.size();
+      memcpy(buffer.data(), data + written, chunkLength);
+      const size_t chunkWritten = Update.write(buffer.data(), chunkLength);
+      written += chunkWritten;
+      if (chunkWritten != chunkLength)
+        return written;
+    }
+    return written;
+  }
+
   bool acceptChunk(const uint8_t *data, size_t length)
   {
     auto &state = otaState();
@@ -182,7 +199,7 @@ namespace
     }
     
     if (const uint32_t expectedLength = index + 1 < count ? state.chunkSize : state.size - static_cast<uint32_t>(index) * state.chunkSize;
-      payloadLength != expectedLength || Update.write(const_cast<uint8_t *>(data + OTA_HEADER_SIZE), payloadLength) != payloadLength ||
+      payloadLength != expectedLength || writeOtaPayload(data + OTA_HEADER_SIZE, payloadLength) != payloadLength ||
         mbedtls_sha256_update_ret(&state.sha, data + OTA_HEADER_SIZE, payloadLength) != 0)
     {
       abortTransfer("firmware write failed");
