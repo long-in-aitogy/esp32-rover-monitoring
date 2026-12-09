@@ -7,6 +7,7 @@
 #include <esp_timer.h>
 #include <mbedtls/error.h>
 #include <time.h>
+#include <array>
 
 namespace {
 constexpr uint32_t TLS_HANDSHAKE_TIMEOUT_MS = 20000;
@@ -41,9 +42,9 @@ void BackendTlsClient::resetTls() {
 }
 
 int BackendTlsClient::connect(IPAddress ip, uint16_t port) {
-    char host[16] = {};
-    snprintf(host, sizeof(host), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
-    return connect(host, port);
+    std::array<char, 16> host = {};
+    snprintf(host.data(), host.size(), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
+    return connect(host.data(), port);
 }
 
 int BackendTlsClient::connect(const char *host, uint16_t port) {
@@ -112,8 +113,13 @@ size_t BackendTlsClient::write(const uint8_t *buffer, size_t size) {
 
 int BackendTlsClient::available() {
     if (!active_) return 0;
-    const int pending = static_cast<int>(mbedtls_ssl_get_bytes_avail(&ssl_));
-    return pending > 0 ? pending : (transport_.available() > 0 ? 1 : 0);
+    
+    if (const auto pending = static_cast<int>(mbedtls_ssl_get_bytes_avail(&ssl_));
+        pending > 0)
+        return pending;
+        
+    if (transport_.available() <= 0) return 0;
+    return 1;
 }
 
 int BackendTlsClient::read() {
