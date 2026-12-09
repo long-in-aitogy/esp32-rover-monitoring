@@ -2,11 +2,9 @@
 #include "Top_Lvl_Config.h"
 #include "Prog_Config.h"
 #include "functions/backend/Backend_Agent.h"
-#include "functions/backend/cmd_handler.h"
 #include "functions/mqtt/MqttWrite.h"
 #include <Preferences.h>
 #include <cstring>
-#include "helper.h"
 
 // ================= ĐỊNH NGHĨA CÁC ĐỐI TƯỢNG CẦN CHO KẾT NỐI =================
 #include "hardware/Wifi_handler.h"
@@ -102,32 +100,11 @@ void mqttCallback(char *topic, byte *payload, unsigned int length)
 {
   if (!topic || !payload || length == 0)
     return;
+  if (handleRoverOtaMqttMessage(topic, payload, length))
+    return;
   backendAgent().onMqttMessage(topic, payload, length);
 
-  // Dispatch plain-text ATG commands separately from JSON device commands.
-  if (strcmp(topic, TOPIC_SUB_CMD) == 0)
-  {
-    if (backendAgent().isLocked() || length > 1024 || memchr(payload, '\0', length))
-    {
-      Serial.println("[MQTT DOWNLINK] Rejected locked device or invalid legacy command.");
-      return;
-    }
-    Serial.printf("[MQTT DOWNLINK] Nhan lenh legacy (%u bytes).\n", length);
-    String cmd;
-    cmd.reserve(length);
-    for (unsigned int i = 0; i < length; ++i)
-      cmd += static_cast<char>(payload[i]);
 
-    // Phân tích lệnh ATG để cấu hình ESP32, kết nối hoặc receiver GNSS.
-    std::vector<String> cmdWords = splitCommand(cmd);
-    cmd_action_t action = handleCommand(cmdWords);
-    if (action == cmd_action_t::CMD_ACTION_ESP_RESTART)
-    {
-      Serial.println("[MQTT DOWNLINK] Yeu cau ESP32 khoi dong lai.");
-      shutdownTcpTransportBeforeRestart();
-      ESP.restart();
-    }
-  }
 }
 
 /** @brief Implements probeMqttTransport. */
@@ -200,7 +177,6 @@ int connectMQTT()
     appPrefs().begin("myPrefs", false);
     auto mqttUser = appPrefs().getString("MQTT_USER", String(MQTT_USER));
     auto mqttPass = appPrefs().getString("MQTT_PASS", String(MQTT_PASS));
-    const auto topicSubCmd = appPrefs().getString("TPC_SUB_CMD", String(TOPIC_SUB_CMD));
     appPrefs().end();
     const auto statusTopic = String("pi/devices/") + backendAgent().serial() + "/status";
     const auto lwtPayload = backendAgent().lwtPayload();
@@ -210,15 +186,11 @@ int connectMQTT()
       Serial.println("[MQTT] Da ket noi thanh cong!");
       const auto commandTopic = String("pi/devices/") + backendAgent().serial() + "/command";
       const auto commandsTopic = String("pi/devices/") + backendAgent().serial() + "/commands";
-      const auto legacyCommandTopic = String("pi/device/") + backendAgent().serial() + "/command";
       const auto commandSubSent = mqttClient().subscribe(commandTopic.c_str(), 1);
       const auto commandsSubSent = mqttClient().subscribe(commandsTopic.c_str(), 1);
-      const auto legacySubSent = mqttClient().subscribe(legacyCommandTopic.c_str(), 1);
-      const auto oldSubSent = mqttClient().subscribe(topicSubCmd.c_str());
       mqttClient().subscribe((String("pi/devices/") + backendAgent().serial() + "/control_ack").c_str(), 1);
-      Serial.printf("[MQTT] SUBSCRIBE command=%s, commands=%s, legacy=%s, old=%s\n",
-                    commandSubSent ? "OK" : "LOI", commandsSubSent ? "OK" : "LOI",
-                    legacySubSent ? "OK" : "LOI", oldSubSent ? "OK" : "LOI");
+      Serial.printf("[MQTT] SUBSCRIBE command=%s, commands=%s\n",
+                    commandSubSent ? "OK" : "LOI", commandsSubSent ? "OK" : "LOI");
       backendAgent().onMqttConnected();
       return 0;
     }
@@ -232,46 +204,6 @@ int connectMQTT()
     }
   }
   return 0;
-}
-
-/** @brief Implements publishHealth. */
-int publishHealth(const String &payload)
-{
-  if (payload.isEmpty())
-    return -1;
-
-  // Publish to the configured health topic under the shared transport mutex.
-
-  if (tcpStreamMutex() != nullptr && xSemaphoreTake(tcpStreamMutex(), pdMS_TO_TICKS(MUTEX_TIMEOUT_MS)))
-  {
-    // TinyGsmClient::connected() can consume modem UART responses too.
-    if (!mqttClient().connected())
-    {
-      xSemaphoreGive(tcpStreamMutex());
-      return -1;
-    }
-    appPrefs().begin("myPrefs", false);
-    auto topicPubHealth = appPrefs().getString("TPC_HEALTH", String(TOPIC_PUB_HEALTH));
-    appPrefs().end();
-    auto ok = mqttClient().publish(topicPubHealth.c_str(), payload.c_str());
-    xSemaphoreGive(tcpStreamMutex());
-    if (ok)
-    {
-#if PROGRAM_DEBUG
-      Serial.print("[MQTT] Da gui thong tin suc khoe len topic: ");
-      Serial.println(topicPubHealth);
-#endif
-      return 0;
-    }
-#if PROGRAM_DEBUG
-    Serial.println("[MQTT] publishHealth that bai, kich thuoc payload: " + String(payload.length()));
-#endif
-    return -1;
-  }
-#if PROGRAM_DEBUG
-  Serial.println("[MQTT] publishHealth: khong lay duoc tcpStreamMutex");
-#endif
-  return -1;
 }
 
 /** @brief Implements isMqttConnected. */

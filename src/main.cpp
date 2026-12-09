@@ -1,13 +1,15 @@
-#include "helper.h"
 #include "functions/backend/Backend_Agent.h"
-#include "functions/ntrip/RTCM_Receiver.h"
-#include "functions/backend/cmd_handler.h"
-#include "functions/ntrip/ntrip_base.h"
-#include "functions/ntrip/ntrip_common.h"
+#include "functions/gnss/NMEA_Receiver.h"
 #include "functions/mqtt/MQTT_Manager.h"
+#include "Prog_Config.h"
 
 #include <time.h>
+#include <sys/time.h>
+#include "hardware/Connection_type.h"
+#include <Preferences.h>
 #include "esp_bt.h"
+#include "hardware/Wifi_handler.h"
+#include "hardware/Sim_handler.h"
 
 // ================= ĐỊNH NGHĨA CÁC BIẾN TOÀN CỤC =================
 Preferences &appPrefs()
@@ -19,27 +21,9 @@ Preferences &appPrefs()
 
 namespace
 {
-    constexpr uint32_t GNSS_DATA_TIMEOUT_MS = 5000;
-
-    // The MQTT task also runs WebSocket and JSON command handling, so it
-    // needs more stack than the serial console or periodic health task.
-    constexpr uint32_t SERIAL_COMMAND_TASK_STACK_BYTES = 4096;
+    // The MQTT task also runs WebSocket and JSON command handling.
     constexpr uint32_t MQTT_TASK_STACK_BYTES = 12288;
-    constexpr uint32_t NTRIP_TASK_STACK_BYTES = 6144;
-    constexpr uint32_t HEALTH_TASK_STACK_BYTES = 4096;
-
-    struct RtcmState
-    {
-        uint32_t lastGnssReceptionMs = 0;
-        bool hasGnssReception = false;
-        RtcmMessageCounts messageCounts;
-    };
-}
-
-SemaphoreHandle_t &rtcmBufferMutex()
-{
-    static SemaphoreHandle_t mutex = nullptr;
-    return mutex;
+    constexpr uint32_t GNSS_TASK_STACK_BYTES = 6144;
 }
 
 SemaphoreHandle_t &tcpStreamMutex()
@@ -57,7 +41,6 @@ SemaphoreHandle_t &gnssSerialMutex()
 
 void initPrefs();
 static void serviceMqtt();
-static void settleModemBeforeNtrip();
 static bool tryWifiFallback(bool protocolsRunning);
 static void checkSimInternetFallback();
 static void checkSimRecovery();
@@ -79,20 +62,41 @@ static uint8_t &simRecoverySuccesses()
     return count;
 }
 
-__attribute__((noreturn)) void taskNtrip([[maybe_unused]] void *parameter);
-__attribute__((noreturn)) void healthCheckTask(void *parameter);
+__attribute__((noreturn)) void gnssReceiveTask([[maybe_unused]] void *parameter);
 __attribute__((noreturn)) void taskMQTT([[maybe_unused]] void *parameter);
-__attribute__((noreturn)) void taskSerialCommand([[maybe_unused]] void *parameter);
 
 /** @brief Implements setup. */
+static void syncClockFromCellular()
+{
+    setenv("TZ", "UTC0", 1);
+    tzset();
+    for (uint8_t attempt = 0; attempt < 4 && time(nullptr) < 1730000000; ++attempt)
+    {
+        int year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
+        float timezone = 0;
+        if (getModem().getNetworkTime(&year, &month, &day, &hour, &minute, &second, &timezone) && year >= 2024)
+        {
+            struct tm local = {};
+            local.tm_year = year - 1900;
+            local.tm_mon = month - 1;
+            local.tm_mday = day;
+            local.tm_hour = hour;
+            local.tm_min = minute;
+            local.tm_sec = second;
+            const time_t utc = mktime(&local) - static_cast<time_t>(timezone * 900.0f);
+            const timeval now = {utc, 0};
+            if (settimeofday(&now, nullptr) == 0) return;
+        }
+        delay(1000);
+    }
+}
+
 void setup()
 {
-    static RtcmState rtcmState;
     Serial.begin(115200);
     // Initialize modem clients before starting any tasks.
     (void)getModem();
     initializeMqttGsmClients();
-    ntrip_common::initializeGsmClients();
     initializeBackendGsmClient();
 
     Serial.println("[DEBUG] Serial initialized");
@@ -131,31 +135,7 @@ void setup()
     // Restore identity, activation and services before any transport can publish.
     backendAgent().begin();
 
-    const GnssCmdBuilder::GnssSensorType detectedSensorType = detectGnssSensorType();
-    const char *detectedSensorTypeName = "INVALID";
-    if (detectedSensorType == GnssCmdBuilder::GnssSensorType::Ublox)
-    {
-        detectedSensorTypeName = "UBLOX";
-        backendAgent().setDetectedChipIfUnknown("Ublox");
-    }
-    else if (detectedSensorType == GnssCmdBuilder::GnssSensorType::Unicore)
-    {
-        detectedSensorTypeName = "UNICORE";
-        backendAgent().setDetectedChipIfUnknown("Unicorecomm");
-    }
-    appPrefs().begin("myPrefs", false);
-    appPrefs().putString("GNSS_MDL_TYPE", detectedSensorTypeName);
-    appPrefs().end();
-
-    Serial.println("[SETUP] Da nhan dien chip GNSS: " + String(detectedSensorTypeName));
-
-    rtcmBufferMutex() = xSemaphoreCreateMutex();
-    while (rtcmBufferMutex() == nullptr)
-    {
-        Serial.println("[ERROR] Tao mutex rtcmDataMutex that bai! Dang thu lai...");
-        rtcmBufferMutex() = xSemaphoreCreateMutex();
-    }
-    Serial.println("[SETUP] Tao mutex rtcmDataMutex thanh cong!");
+    confirmRoverOtaBoot();
 
     tcpStreamMutex() = xSemaphoreCreateMutex();
     while (tcpStreamMutex() == nullptr)
@@ -172,13 +152,6 @@ void setup()
         gnssSerialMutex() = xSemaphoreCreateMutex();
     }
     Serial.println("[SETUP] Tao mutex gnssSerialMutex thanh cong!");
-
-    backendAgent().initializeBaseAtBoot(detectedSensorType);
-
-    // Keep the local console responsive even if Wi-Fi/GSM cannot connect.
-    Serial.println("[SETUP] Starting Serial Command task before network setup.");
-    xTaskCreatePinnedToCore(taskSerialCommand, "Serial CMD Task", SERIAL_COMMAND_TASK_STACK_BYTES,
-                            nullptr, 1, nullptr, 1);
 
 #ifndef NATIVE_BUILD
     if (isGsmConnection())
@@ -208,14 +181,6 @@ void setup()
         if (networkConnected)
         {
             Serial.println("[SETUP] Ket noi mang thanh cong!");
-            setupNTRIP();
-
-            if (isGsmConnection())
-            {
-                settleModemBeforeNtrip();
-            }
-            connectNTRIP();
-
             setupMQTT();
         }
         else
@@ -227,20 +192,16 @@ void setup()
 
     Serial.println("[SETUP] Ket noi mang thanh cong!");
     logNetworkStatus(true);
+    if (isGsmConnection()) syncClockFromCellular();
     configTime(0, 0, "pool.ntp.org", "time.google.com");
 
     Serial.println("[SETUP] Task MQTT: Quan ly ket noi MQTT va callback.");
     xTaskCreatePinnedToCore(taskMQTT, "MQTT Task", MQTT_TASK_STACK_BYTES, nullptr, 3, nullptr, 1);
     Serial.println("[SETUP] Da khoi dong Task MQTT!");
 
-    Serial.println("[SETUP] Task NTRIP: Gui du lieu RTCM qua NTRIP.");
-    xTaskCreatePinnedToCore(taskNtrip, "NTRIP Task", NTRIP_TASK_STACK_BYTES, &rtcmState, 2, nullptr, 1);
-    Serial.println("[SETUP] Da khoi dong Task NTRIP!");
-
-    Serial.println("[SETUP] Task Health: Gui thong tin suc khoe thiet bi len MQTT moi 30s");
-    xTaskCreatePinnedToCore(healthCheckTask, "Health Task", HEALTH_TASK_STACK_BYTES,
-                            &rtcmState, 1, nullptr, 1);
-    Serial.println("[SETUP] Da khoi dong Task Health!");
+    Serial.println("[SETUP] Task GNSS: Doc du lieu receiver va dua NMEA vao hang doi telemetry.");
+    xTaskCreatePinnedToCore(gnssReceiveTask, "GNSS RX Task", GNSS_TASK_STACK_BYTES, nullptr, 2, nullptr, 1);
+    Serial.println("[SETUP] Da khoi dong Task GNSS!");
 
     Serial.println("=========================================");
     Serial.println("        KHOI DONG HOAN TAT               ");
@@ -250,102 +211,13 @@ void setup()
     digitalWrite(LED_PIN, LOW);
 }
 
-__attribute__((noreturn)) void taskNtrip([[maybe_unused]] void *parameter)
+__attribute__((noreturn)) void gnssReceiveTask([[maybe_unused]] void *parameter)
 {
-    auto *const rtcmState = static_cast<RtcmState *>(parameter);
-    Serial.println("[NTRIP TASK] Bat dau task NTRIP...");
-    auto loopStatus = 0;
-#if PROGRAM_DEBUG
-    bool ntripStatusLogged = false;
-    bool ntripWasConnected = false;
-#endif
+    Serial.println("[GNSS RX] Bat dau doc telemetry tu receiver...");
     while (true)
     {
-        String rtcmRead;
-        if (rtcmBufferMutex() && xSemaphoreTake(rtcmBufferMutex(), pdMS_TO_TICKS(MUTEX_TIMEOUT_MS)))
-        {
-            rtcmRead = receiveRtcmFromGnss();
-            if (!rtcmRead.isEmpty())
-            {
-                rtcmState->lastGnssReceptionMs = millis();
-                rtcmState->hasGnssReception = true;
-            }
-            xSemaphoreGive(rtcmBufferMutex());
-        }
-
-        if (isGsmConnection())
-        {
-            if (!xSemaphoreTake(tcpStreamMutex(), pdMS_TO_TICKS(MUTEX_TIMEOUT_MS)))
-            {
-                vTaskDelay(pdMS_TO_TICKS(100));
-                continue;
-            }
-            const auto gprsConnected = getModem().isGprsConnected();
-            xSemaphoreGive(tcpStreamMutex());
-            if (!gprsConnected)
-            {
-                // The network manager retries SIM or switches to Wi-Fi. Keep
-                // GNSS and the local console alive while connectivity recovers.
-                vTaskDelay(pdMS_TO_TICKS(1000));
-                continue;
-            }
-
-        }
-        if (xSemaphoreTake(tcpStreamMutex(), pdMS_TO_TICKS(MUTEX_TIMEOUT_MS)))
-        {
-            // loopNTRIP owns reconnect attempts and the per-endpoint backoff.
-            loopStatus = loopNTRIP(rtcmRead);
-            xSemaphoreGive(tcpStreamMutex());
-            // A caster rejection is not a hardware failure. loopNTRIP keeps
-            // its per-endpoint reconnect backoff while MQTT remains available.
-#if PROGRAM_DEBUG
-            const bool connected = loopStatus != 504;
-            if (!ntripStatusLogged || connected != ntripWasConnected)
-            {
-                Serial.printf("[NTRIP TASK] NTRIP=%s; loop_status=%d\n",
-                              connected ? "UP" : "DOWN", loopStatus);
-                ntripStatusLogged = true;
-                ntripWasConnected = connected;
-            }
-#endif
-        }
+        receiveNmeaFromGnss();
         vTaskDelay(pdMS_TO_TICKS(200));
-    }
-}
-String collectDeviceHealth(RtcmState &rtcmState)
-{
-    if (xSemaphoreTake(rtcmBufferMutex(), pdMS_TO_TICKS(MUTEX_TIMEOUT_MS)) != pdTRUE)
-        return {};
-
-    const bool gnssDataOk = rtcmState.hasGnssReception
-        && millis() - rtcmState.lastGnssReceptionMs <= GNSS_DATA_TIMEOUT_MS;
-    const RtcmMessageCounts messageCounts = rtcmState.messageCounts;
-    rtcmState.messageCounts = {};
-    xSemaphoreGive(rtcmBufferMutex());
-
-    // Both modem RSSI and client connected() checks issue AT commands.
-    if (xSemaphoreTake(tcpStreamMutex(), pdMS_TO_TICKS(MUTEX_TIMEOUT_MS)) != pdTRUE)
-        return {};
-
-    int32_t signalQualityDbm = -1;
-    if (isGsmConnection())
-        signalQualityDbm = getModem().getSignalQuality();
-    const String payload = formDeviceHealthString(signalQualityDbm, gnssDataOk,
-                                                  messageCounts.values.data());
-    xSemaphoreGive(tcpStreamMutex());
-    return payload;
-}
-
-__attribute__((noreturn)) void healthCheckTask(void *parameter)
-{
-    auto &rtcmState = *static_cast<RtcmState *>(parameter);
-    while (true)
-    {
-        const uint32_t started = millis();
-        if (const String payload = collectDeviceHealth(rtcmState); !payload.isEmpty())
-            publishHealth(payload);
-        const uint32_t elapsed = millis() - started;
-        vTaskDelay(pdMS_TO_TICKS(elapsed < HEALTH_INTERVAL ? HEALTH_INTERVAL - elapsed : 1));
     }
 }
 
@@ -367,17 +239,6 @@ __attribute__((noreturn)) void taskMQTT([[maybe_unused]] void *parameter)
     }
 }
 
-__attribute__((noreturn)) void taskSerialCommand([[maybe_unused]] void *parameter)
-{
-    SerialCommandProcessor commandProcessor;
-    Serial.println("[SERIAL COMMAND TASK] Bat dau task lang nghe Serial...");
-    while (true)
-    {
-        commandProcessor.processPending();
-        vTaskDelay(pdMS_TO_TICKS(500));
-    }
-}
-
 /** @brief Implements loop. */
 void loop()
 {
@@ -386,16 +247,7 @@ void loop()
         if (!getModem().isGprsConnected())
         {
             digitalWrite(LED_PIN, HIGH);
-#if RTCM_COMMUNICATION_PROTOCOL == TCP_IP
-            stopNtrip();
-#endif
-            if (!tryWifiFallback(true) && connectGSM(1))
-            {
-#if RTCM_COMMUNICATION_PROTOCOL == TCP_IP
-                setupNTRIP();
-                connectNTRIP();
-#endif
-            }
+            if (!tryWifiFallback(true)) (void)connectGSM(1);
         }
         else
         {
@@ -412,7 +264,6 @@ void loop()
         {
             digitalWrite(LED_PIN, HIGH);
             mqttClient().disconnect();
-            stopNtrip();
             backendAgent().onNetworkChanged();
             if (setupWiFi())
                 digitalWrite(LED_PIN, LOW);
@@ -450,15 +301,12 @@ static void activateNetwork(ConnectionType type, bool protocolsRunning)
     if (protocolsRunning)
     {
         mqttClient().disconnect();
-        stopNtrip();
     }
     activeConnectionType() = type;
     backendAgent().onNetworkChanged();
     if (protocolsRunning)
     {
         setupMQTT();
-        setupNTRIP();
-        connectNTRIP();
     }
 }
 
@@ -500,9 +348,10 @@ static void logNetworkStatus(bool force)
     if (!force && now - lastLogMs < 30000UL)
         return;
     lastLogMs = now;
-    Serial.printf("[NETWORK][ACTIVE] transport=%s; fallback=%s; MQTT=%s; NTRIP=%s\n",
+    Serial.printf("[NETWORK][ACTIVE] transport=%s; fallback=%s; MQTT=%s; WebSocket=%s\n",
                   isWifiConnection() ? "WIFI" : "SIM/4G", wifiFallbackActive() ? "YES" : "NO",
-                  mqttClient().connected() ? "UP" : "DOWN", isNtripConnected() ? "UP" : "DOWN");
+                  mqttClient().connected() ? "UP" : "DOWN",
+                  backendAgent().websocketConnected() ? "UP" : "DOWN");
     if (isWifiConnection())
         Serial.printf("[NETWORK][WIFI] connected=%s; SSID=%s; IP=%s; RSSI=%d dBm\n",
                       WiFiClass::status() == WL_CONNECTED ? "YES" : "NO", WiFi.SSID().c_str(),
@@ -516,7 +365,7 @@ static void checkSimInternetFallback()
     static uint32_t lastWifiAttemptMs = 0;
     if (!isGsmConnection())
         return;
-    if (mqttClient().connected() || isNtripConnected())
+    if (mqttClient().connected() || backendAgent().websocketConnected())
     {
         unavailableSinceMs = 0;
         return;
@@ -525,7 +374,7 @@ static void checkSimInternetFallback()
     if (unavailableSinceMs == 0)
     {
         unavailableSinceMs = now ? now : 1;
-        Serial.println("[NETWORK] GPRS co the van ket noi nhung MQTT/NTRIP chua truy cap duoc; se thu Wi-Fi sau 30s.");
+        Serial.println("[NETWORK] GPRS con ket noi nhung MQTT va WebSocket deu chua truy cap duoc; se thu Wi-Fi sau 30s.");
         return;
     }
     if (now - unavailableSinceMs < 30000UL)
@@ -537,22 +386,6 @@ static void checkSimInternetFallback()
         unavailableSinceMs = 0;
 }
 
-/** @brief Implements settleModemBeforeNtrip. */
-static void settleModemBeforeNtrip()
-{
-    Serial.println("[SETUP][NTRIP] Cho modem on dinh truoc khi bat tay NTRIP...");
-    const uint32_t settleStart = millis();
-    const uint32_t settleDurationMs = 600;
-
-    while (millis() - settleStart < settleDurationMs)
-    {
-        getModem().maintain();
-        delay(20);
-    }
-
-    Serial.println("[SETUP][NTRIP] Modem da on dinh, bat dau ket noi NTRIP.");
-}
-
 /** @brief Implements initPrefs. */
 void initPrefs()
 {
@@ -561,25 +394,16 @@ void initPrefs()
     appPrefs().putInt("RSTRT_COUNT", 0);
     // Hai giá trị hợp lệ: "4G" và "WIFI". Giá trị này được nạp khi khởi động.
     appPrefs().putString("CONNECTION_TYPE", CONNECTION_PREFERENCE);
-    appPrefs().putString("GNSS_MDL_TYPE", "INVALID");
-
     appPrefs().putString("APN", APN);
     appPrefs().putString("WIFI_SSID", WIFI_SSID);
     appPrefs().putString("WIFI_PASS", WIFI_PASSWORD);
     appPrefs().putString("GPRS_USER", "");
     appPrefs().putString("GPRS_PASS", "");
-    appPrefs().putString("NTRIP_SERVER", NTRIP_CASTER_ADDRESS);
-    appPrefs().putUShort("NTRIP_PORT", NTRIP_CASTER_PORT);
-    appPrefs().putString("NTRIP_MPT", NTRIP_MOUNTPOINT);
-    appPrefs().putString("NT_AUTH_BS", NTRIP_AUTH_BASE_STATION);
-
     appPrefs().putString("MQTT_SERVER", MQTT_SERVER);
     appPrefs().putUShort("MQTT_PORT", MQTT_PORT);
     appPrefs().putString("MQTT_USER", MQTT_USER);
     appPrefs().putString("MQTT_PASS", MQTT_PASS);
 
-    appPrefs().putString("TPC_SUB_CMD", TOPIC_SUB_CMD);
-    appPrefs().putString("TPC_HEALTH", TOPIC_PUB_HEALTH);
 }
 
 /** @brief Implements serviceMqtt. */

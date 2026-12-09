@@ -7,7 +7,6 @@
 #include <Preferences.h>
 
 Preferences &appPrefs();
-SemaphoreHandle_t &rtcmBufferMutex();
 SemaphoreHandle_t &tcpStreamMutex();
 SemaphoreHandle_t &gnssSerialMutex();
 
@@ -46,21 +45,6 @@ inline constexpr char APN[] = "v-internet"; // Thay bằng APN của nhà mạng
 inline constexpr char GPRS_USER[] = "";     // Thường để trống
 inline constexpr char GPRS_PASS[] = "";
 
-// Local AutoNearest profile.
-inline constexpr char AUTO_BASE_CASTER_HOST[] = "aitogy.click";
-inline constexpr uint16_t AUTO_BASE_CASTER_PORT = 2101;
-inline constexpr char AUTO_BASE_CASTER_USER[] = "aitogy";
-inline constexpr char AUTO_BASE_CASTER_PASSWORD[] = "aitogy";
-inline constexpr char AUTO_BASE_CASTER_MOUNTPOINT[] = "test";
-
-// ================= CẤU HÌNH NTRIP =================
-// Mã trạng thái nền của luồng gửi NTRIP; cộng 4 khi gửi được RTCM.
-inline constexpr int NTRIP_MODE = 1;
-inline constexpr char NTRIP_CASTER_ADDRESS[] = "aitogy.com.vn";
-inline constexpr uint16_t NTRIP_CASTER_PORT = 2101;
-inline constexpr char NTRIP_MOUNTPOINT[] = "test_esp";
-inline constexpr char NTRIP_AUTH_BASE_STATION[] = "12345";
-
 // ================ CẤU HÌNH MQTT =================
 
 inline constexpr char MQTT_SERVER[] = "aitogy.click";
@@ -71,16 +55,10 @@ inline constexpr char MQTT_PASS[] = "MqttPassword123$%^";
 // Firmware version and backend connection/status defaults.
 // Backend host and port can be overridden in Preferences.
 inline constexpr char AGENT_VERSION[] = "V2.4.2";
-inline constexpr char BACKEND_HOST[] = "base.aitogy.com";
-inline constexpr uint16_t BACKEND_WEBSOCKET_PORT = 8000;
+inline constexpr char BACKEND_HOST[] = "connect.aitogy.com";
+inline constexpr uint16_t BACKEND_WEBSOCKET_PORT = 443;
 inline constexpr uint32_t BACKEND_STATUS_INTERVAL_MS = 5000;
 inline constexpr uint32_t BACKEND_CONTROL_STALE_MS = 45000;
 inline constexpr uint32_t BACKEND_CONTROL_RECOVERY_MS = 5000;
-
-inline constexpr char TOPIC_SUB_CMD[] = "tdm2402/um980_base_001/cmd";
-inline constexpr char TOPIC_PUB_HEALTH[] = "tdm2402/um980_base_001/health";
-
-// ================= CẤU HÌNH KIỂM TRA SỨC KHOẺ =================
-const unsigned long HEALTH_INTERVAL = 30000; // chu kỳ gửi thông tin sức khoẻ (ms)
 
 #endif // PROG_CONFIG_H
