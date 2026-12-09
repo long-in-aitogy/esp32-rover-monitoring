@@ -27,8 +27,8 @@ public:
     explicit operator bool() override;
 
 private:
-    static int sendBio(void *context, const unsigned char *buffer, size_t size);
-    static int receiveBio(void *context, unsigned char *buffer, size_t size);
+    static int sendBio(void *context, const unsigned char *buffer, size_t size); // NOSONAR: Required by mbedTLS callback signature.
+    static int receiveBio(void *context, unsigned char *buffer, size_t size); // NOSONAR: Required by mbedTLS callback signature.
     void resetTls();
 
     Client &transport_;
