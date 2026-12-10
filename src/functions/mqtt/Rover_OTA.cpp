@@ -7,6 +7,7 @@
 #include <esp_ota_ops.h>
 #include <mbedtls/md.h>
 #include <mbedtls/sha256.h>
+#include <array>
 #include <cstring>
 
 namespace
@@ -159,6 +160,23 @@ namespace
     return true;
   }
 
+  size_t writeOtaPayload(const uint8_t *data, size_t length)
+  {
+    std::array<uint8_t, 512> buffer;
+    size_t written = 0;
+    while (written < length)
+    {
+      const size_t remaining = length - written;
+      const size_t chunkLength = remaining < buffer.size() ? remaining : buffer.size();
+      memcpy(buffer.data(), data + written, chunkLength);
+      const size_t chunkWritten = Update.write(buffer.data(), chunkLength);
+      written += chunkWritten;
+      if (chunkWritten != chunkLength)
+        return written;
+    }
+    return written;
+  }
+
   bool acceptChunk(const uint8_t *data, size_t length)
   {
     auto &state = otaState();
@@ -179,8 +197,9 @@ namespace
       abortTransfer("invalid or out-of-order firmware chunk");
       return true;
     }
-    const uint32_t expectedLength = index + 1 < count ? state.chunkSize : state.size - static_cast<uint32_t>(index) * state.chunkSize;
-    if (payloadLength != expectedLength || Update.write(const_cast<uint8_t *>(data + OTA_HEADER_SIZE), payloadLength) != payloadLength ||
+
+    if (const uint32_t expectedLength = index + 1 < count ? state.chunkSize : state.size - static_cast<uint32_t>(index) * state.chunkSize;
+      payloadLength != expectedLength || writeOtaPayload(data + OTA_HEADER_SIZE, payloadLength) != payloadLength ||
         mbedtls_sha256_update_ret(&state.sha, data + OTA_HEADER_SIZE, payloadLength) != 0)
     {
       abortTransfer("firmware write failed");
@@ -190,18 +209,18 @@ namespace
     if (state.nextChunk != state.chunkCount)
       return true;
 
-    uint8_t digest[32] = {};
-    if (mbedtls_sha256_finish_ret(&state.sha, digest) != 0)
+    std::array<uint8_t, 32> digest = {};
+    if (mbedtls_sha256_finish_ret(&state.sha, digest.data()) != 0)
     {
       abortTransfer("SHA-256 finalization failed");
       return true;
     }
-    char digestHex[65] = {};
-    for (size_t i = 0; i < sizeof(digest); ++i)
-      snprintf(digestHex + i * 2, 3, "%02x", digest[i]);
+    std::array<char, 65> digestHex = {};
+    for (size_t i = 0; i < digest.size(); ++i)
+      snprintf(digestHex.data() + i * 2, 3, "%02x", digest[i]);
     auto expectedHash = state.expectedHash;
     expectedHash.toLowerCase();
-    if (expectedHash != digestHex || !Update.end(true) || !Update.isFinished())
+    if (expectedHash != digestHex.data() || !Update.end(true) || !Update.isFinished())
     {
       abortTransfer("firmware SHA-256 mismatch or invalid ESP32 image");
       return true;
