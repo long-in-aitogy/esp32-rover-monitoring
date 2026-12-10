@@ -134,5 +134,5 @@ jobs:
           args: >
             -Dsonar.host.url=https://sonarcloud.io
             -Dsonar.organization=tundzai001-oss
-            -Dsonar.projectKey=tundzai001-oss_esp32-base-sonarfix
+            -Dsonar.projectKey=tundzai001-oss_esp32-rover-monitoring
             -Dsonar.qualitygate.wait=true
