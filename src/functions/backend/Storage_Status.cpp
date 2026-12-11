@@ -5,7 +5,7 @@
 #include <nvs.h>
 #include <esp_partition.h>
 #include <esp_ota_ops.h>
-#include <cstdlib>
+#include <string>
 
 namespace {
 size_t obsoleteWifiKeys() {
@@ -97,15 +97,10 @@ void appendNvsEntries(JsonArray entries, const char *partition) {
         case NVS_TYPE_STR: {
             size_t length = 0;
             result = nvs_get_str(handle, info.key, nullptr, &length);
-            if (result == ESP_OK && length > 0) {
-                auto *value = static_cast<char *>(malloc(length));
-                if (value == nullptr) result = ESP_ERR_NO_MEM;
-                else {
-                    result = nvs_get_str(handle, info.key, value, &length);
-                    if (result == ESP_OK) entry["value"] = value;
-                    free(value);
-                }
-            }
+            if (result != ESP_OK || length <= 0) break;
+            std::string value(length, '\0');
+            result = nvs_get_str(handle, info.key, value.data(), &length);
+            if (result == ESP_OK) entry["value"] = value.c_str();
             break;
         }
         case NVS_TYPE_BLOB: {
