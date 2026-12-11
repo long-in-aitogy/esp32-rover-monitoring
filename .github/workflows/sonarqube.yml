@@ -3,6 +3,7 @@ name: Rover Firmware CI and SonarCloud
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -13,6 +14,7 @@ permissions:
 
 jobs:
   analyze:
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -38,3 +40,53 @@ jobs:
             -Dsonar.organization=tundzai001-oss
             -Dsonar.projectKey=tundzai001-oss_esp32-rover-monitoring
             -Dsonar.qualitygate.wait=true
+
+  publish-release:
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Build release firmware
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          python3 -m venv /tmp/platformio
+          /tmp/platformio/bin/pip install platformio
+          /tmp/platformio/bin/pio run -e tdm240x_dev_general
+
+      - name: Create firmware manifest
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          image = Path('.pio/build/tdm240x_dev_general/firmware.bin').read_bytes()
+          manifest = {
+              'version': os.environ['RELEASE_VERSION'],
+              'target': 'ESP32_ROVER_MONITORING',
+              'environment': 'tdm240x_dev_general',
+              'asset': 'firmware.bin',
+              'size': len(image),
+              'sha256': hashlib.sha256(image).hexdigest(),
+          }
+          Path('manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+          PY
+
+      - name: Publish immutable GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME"
+          .pio/build/tdm240x_dev_general/firmware.bin#firmware.bin
+          manifest.json
+          --title "$GITHUB_REF_NAME"
+          --generate-notes
+          --verify-tag
