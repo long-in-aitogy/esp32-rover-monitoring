@@ -205,8 +205,8 @@ void BackendAgent::publishStatus(bool force)
     }
     if (!delivered && websocketConnected())
     {
-        DynamicJsonDocument status(6144);
-        DynamicJsonDocument message(6144);
+        DynamicJsonDocument status(STATUS_DOCUMENT_SIZE + 2048);
+        DynamicJsonDocument message(STATUS_DOCUMENT_SIZE + 2048);
         if (deserializeJson(status, payload) != DeserializationError::Ok || !status.is<JsonObject>())
             return;
         message["type"] = "heartbeat";

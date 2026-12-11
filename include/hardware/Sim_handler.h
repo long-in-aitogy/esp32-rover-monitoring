@@ -18,6 +18,8 @@
 #include "Top_Lvl_Config.h"
 
 TinyGsm &getModem();
+String gsmProvider();
+String gsmApn();
 
 bool startSIM();
 bool connectGSM(uint8_t maxAttempts = 6);

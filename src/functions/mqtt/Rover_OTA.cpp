@@ -197,7 +197,7 @@ namespace
       abortTransfer("invalid or out-of-order firmware chunk");
       return true;
     }
-    
+
     if (const uint32_t expectedLength = index + 1 < count ? state.chunkSize : state.size - static_cast<uint32_t>(index) * state.chunkSize;
       payloadLength != expectedLength || writeOtaPayload(data + OTA_HEADER_SIZE, payloadLength) != payloadLength ||
         mbedtls_sha256_update_ret(&state.sha, data + OTA_HEADER_SIZE, payloadLength) != 0)

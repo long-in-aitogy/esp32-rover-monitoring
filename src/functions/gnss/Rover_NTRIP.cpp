@@ -269,5 +269,15 @@ void loopRoverNtrip()
 RoverNtripStatus roverNtripStatus()
 {
     const auto &s = session();
-    return {s.configured, s.connected, s.bytes, s.state};
+    RoverNtripStatus status;
+    status.configured = s.configured;
+    status.connected = s.connected;
+    status.correctionBytes = s.bytes;
+    status.state = s.state;
+    status.host = s.host;
+    status.port = s.port;
+    status.mountpoint = s.mountpoint;
+    status.usernameConfigured = !s.username.isEmpty();
+    status.passwordConfigured = !s.password.isEmpty();
+    return status;
 }

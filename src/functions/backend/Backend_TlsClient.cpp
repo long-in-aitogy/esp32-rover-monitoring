@@ -89,13 +89,13 @@ int BackendTlsClient::connect(const char *host, uint16_t port) {
     return 0;
 }
 
-int BackendTlsClient::sendBio(void *context, const unsigned char *buffer, size_t size) { // NOSONAR: Required by mbedTLS callback signature.
+int BackendTlsClient::sendBio(void *context, const unsigned char *buffer, size_t size) {
     auto *client = static_cast<BackendTlsClient *>(context);
     const size_t sent = client->transport_.write(buffer, size);
     return sent ? static_cast<int>(sent) : MBEDTLS_ERR_SSL_WANT_WRITE;
 }
 
-int BackendTlsClient::receiveBio(void *context, unsigned char *buffer, size_t size) { // NOSONAR: Required by mbedTLS callback signature.
+int BackendTlsClient::receiveBio(void *context, unsigned char *buffer, size_t size) {
     auto *client = static_cast<BackendTlsClient *>(context);
     if (!client->transport_.connected()) return 0;
     if (client->transport_.available() <= 0) return MBEDTLS_ERR_SSL_WANT_READ;
@@ -113,11 +113,11 @@ size_t BackendTlsClient::write(const uint8_t *buffer, size_t size) {
 
 int BackendTlsClient::available() {
     if (!active_) return 0;
-    
+
     if (const auto pending = static_cast<int>(mbedtls_ssl_get_bytes_avail(&ssl_));
         pending > 0)
         return pending;
-        
+
     if (transport_.available() <= 0) return 0;
     return 1;
 }

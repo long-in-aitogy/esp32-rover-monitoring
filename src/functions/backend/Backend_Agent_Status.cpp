@@ -74,6 +74,15 @@ void BackendAgentStatus::appendResourceInfo(JsonObject system, const String &tim
     ntripInfo["connected"] = ntrip.connected;
     ntripInfo["correction_bytes"] = ntrip.correctionBytes;
     ntripInfo["state"] = ntrip.state;
+    ntripInfo["host"] = ntrip.host;
+    ntripInfo["port"] = ntrip.port;
+    ntripInfo["mountpoint"] = ntrip.mountpoint;
+    ntripInfo["username_configured"] = ntrip.usernameConfigured;
+    ntripInfo["password_configured"] = ntrip.passwordConfigured;
+    JsonObject cellular = system.createNestedObject("cellular");
+    cellular["carrier"] = gsmProvider();
+    cellular["apn"] = gsmApn();
+    cellular["transport"] = isGsmConnection() ? "4G" : "Wi-Fi";
 }
 
 void BackendAgentStatus::appendGnssStatus(JsonDocument &doc, const GnssTelemetrySnapshot &gnss,

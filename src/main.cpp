@@ -62,8 +62,8 @@ static uint8_t &simRecoverySuccesses()
     return count;
 }
 
-__attribute__((noreturn)) void gnssReceiveTask([[maybe_unused]] void *parameter); // NOSONAR: Required by FreeRTOS task entry signature.
-__attribute__((noreturn)) void taskMQTT([[maybe_unused]] void *parameter); // NOSONAR: Required by FreeRTOS task entry signature.
+__attribute__((noreturn)) void gnssReceiveTask([[maybe_unused]] void *parameter);
+__attribute__((noreturn)) void taskMQTT([[maybe_unused]] void *parameter);
 
 /** @brief Implements setup. */
 static void syncClockFromCellular()
@@ -78,8 +78,8 @@ static void syncClockFromCellular()
         int hour = 0;
         int minute = 0;
         int second = 0;
-        if (float timezone = 0; 
-            getModem().getNetworkTime(&year, &month, &day, &hour, &minute, &second, &timezone) 
+        if (float timezone = 0;
+            getModem().getNetworkTime(&year, &month, &day, &hour, &minute, &second, &timezone)
             && year >= 2024)
         {
             struct tm local = {};
@@ -217,7 +217,7 @@ void setup()
     digitalWrite(LED_PIN, LOW);
 }
 
-__attribute__((noreturn)) void gnssReceiveTask([[maybe_unused]] void *parameter) // NOSONAR: Required by FreeRTOS task entry signature.
+__attribute__((noreturn)) void gnssReceiveTask([[maybe_unused]] void *parameter)
 {
     Serial.println("[GNSS RX] Bat dau doc telemetry tu receiver...");
     while (true)
@@ -227,7 +227,7 @@ __attribute__((noreturn)) void gnssReceiveTask([[maybe_unused]] void *parameter)
     }
 }
 
-__attribute__((noreturn)) void taskMQTT([[maybe_unused]] void *parameter) // NOSONAR: Required by FreeRTOS task entry signature.
+__attribute__((noreturn)) void taskMQTT([[maybe_unused]] void *parameter)
 {
     Serial.println("[MQTT TASK] Bat dau task MQTT...");
     while (true)
