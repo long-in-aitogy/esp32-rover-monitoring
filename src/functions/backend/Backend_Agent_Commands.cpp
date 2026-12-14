@@ -17,9 +17,9 @@ void appendJsonString(String &output, const String &value)
 {
     static constexpr char hex[] = "0123456789abcdef";
     output += '"';
-    for (size_t index = 0; index < value.length(); ++index)
+    for (const char character : value)
     {
-        const auto ch = static_cast<uint8_t>(value[index]);
+        const auto ch = static_cast<uint8_t>(character);
         if (ch == '"' || ch == '\\')
         {
             output += '\\';
@@ -105,6 +105,11 @@ void appendCanonical(String &output, JsonVariantConst value)
     }
 }
 
+bool isProvisionCommand(const String &type)
+{
+    return type == "device.provision" || type == "PROVISION_DEVICE";
+}
+
 bool verifyEnvelope(JsonObjectConst envelope, const String &key)
 {
     const String supplied = envelope["signature"] | String();
@@ -157,10 +162,11 @@ void BackendAgentCommands::handleCommand(const String &source, const String &mes
     const String type = envelope["command_type"] | String(envelope["command"] | "");
     const String commandId = envelope["command_id"] | String();
     const JsonObject payload = envelope["payload"].as<JsonObject>();
-    const String signingKey = type == "device.provision" || type == "PROVISION_DEVICE"
-                                  ? String(payload["device_token"] | "")
-                                  : owner_->commandSigningKey_;
-    if (!verifyEnvelope(envelope.as<JsonObjectConst>(), signingKey))
+    
+    if (const String signingKey = isProvisionCommand(type)
+                ? String(payload["device_token"] | "")
+                : owner_->commandSigningKey_;
+        !verifyEnvelope(envelope.as<JsonObjectConst>(), signingKey))
     {
         publishCommandResult(owner_, source, commandId, false, "invalid command signature");
         return;
@@ -216,7 +222,7 @@ void BackendAgentCommands::handleCommand(const String &source, const String &mes
         delay(500);
         esp_restart();
     }
-    if (type != "device.provision" && type != "PROVISION_DEVICE")
+    if (!isProvisionCommand(type))
     {
         publishCommandResult(owner_, source, commandId, false, "unsupported Rover command");
         return;
