@@ -62,8 +62,10 @@ static uint8_t &simRecoverySuccesses()
     return count;
 }
 
-__attribute__((noreturn)) void gnssReceiveTask([[maybe_unused]] void *parameter);
-__attribute__((noreturn)) void taskMQTT([[maybe_unused]] void *parameter);
+__attribute__((noreturn)) void gnssReceiveTask([[maybe_unused]] void *parameter);  //NOSONAR
+// This is required by FreeRTOS and can only receive void pointer parameter.
+__attribute__((noreturn)) void taskMQTT([[maybe_unused]] void *parameter); //NOSONAR
+// This is required by FreeRTOS and can only receive void pointer parameter.
 
 /** @brief Implements setup. */
 static void syncClockFromCellular()
@@ -72,9 +74,15 @@ static void syncClockFromCellular()
     tzset();
     for (uint8_t attempt = 0; attempt < 4 && time(nullptr) < 1730000000; ++attempt)
     {
-        int year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
-        float timezone = 0;
-        if (getModem().getNetworkTime(&year, &month, &day, &hour, &minute, &second, &timezone) && year >= 2024)
+        int year = 0;
+        int month = 0;
+        int day = 0;
+        int hour = 0;
+        int minute = 0;
+        int second = 0;
+        if (float tzone = 0;
+            getModem().getNetworkTime(&year, &month, &day, &hour, &minute, &second, &tzone)
+            && year >= 2024)
         {
             struct tm local = {};
             local.tm_year = year - 1900;
@@ -83,7 +91,7 @@ static void syncClockFromCellular()
             local.tm_hour = hour;
             local.tm_min = minute;
             local.tm_sec = second;
-            const time_t utc = mktime(&local) - static_cast<time_t>(timezone * 900.0f);
+            const time_t utc = mktime(&local) - static_cast<time_t>(tzone * 900.0f);
             const timeval now = {utc, 0};
             if (settimeofday(&now, nullptr) == 0) return;
         }
@@ -211,7 +219,8 @@ void setup()
     digitalWrite(LED_PIN, LOW);
 }
 
-__attribute__((noreturn)) void gnssReceiveTask([[maybe_unused]] void *parameter)
+__attribute__((noreturn)) void gnssReceiveTask([[maybe_unused]] void *parameter) //NOSONAR
+// This is required by FreeRTOS and can only receive void pointer parameter.
 {
     Serial.println("[GNSS RX] Bat dau doc telemetry tu receiver...");
     while (true)
@@ -221,7 +230,8 @@ __attribute__((noreturn)) void gnssReceiveTask([[maybe_unused]] void *parameter)
     }
 }
 
-__attribute__((noreturn)) void taskMQTT([[maybe_unused]] void *parameter)
+__attribute__((noreturn)) void taskMQTT([[maybe_unused]] void *parameter) //NOSONAR
+// This is required by FreeRTOS and can only receive void pointer parameter.
 {
     Serial.println("[MQTT TASK] Bat dau task MQTT...");
     while (true)

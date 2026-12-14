@@ -74,6 +74,15 @@ void BackendAgentStatus::appendResourceInfo(JsonObject system, const String &tim
     ntripInfo["connected"] = ntrip.connected;
     ntripInfo["correction_bytes"] = ntrip.correctionBytes;
     ntripInfo["state"] = ntrip.state;
+    ntripInfo["host"] = ntrip.host;
+    ntripInfo["port"] = ntrip.port;
+    ntripInfo["mountpoint"] = ntrip.mountpoint;
+    ntripInfo["username_configured"] = ntrip.usernameConfigured;
+    ntripInfo["password_configured"] = ntrip.passwordConfigured;
+    JsonObject cellular = system.createNestedObject("cellular");
+    cellular["carrier"] = gsmProvider();
+    cellular["apn"] = gsmApn();
+    cellular["transport"] = isGsmConnection() ? "4G" : "Wi-Fi";
 }
 
 void BackendAgentStatus::appendGnssStatus(JsonDocument &doc, const GnssTelemetrySnapshot &gnss,
@@ -100,7 +109,12 @@ void BackendAgentStatus::appendTransportStatus(JsonDocument &doc,
     JsonObject transport = doc.createNestedObject("transport_status");
     transport["mqtt_connected"] = mqtt;
     transport["websocket_connected"] = websocket;
-    transport["active_channel"] = mqtt ? "mqtt" : websocket ? "websocket" : "none";
+    const char *activeChannel = "none";
+    if (mqtt)
+        activeChannel = "mqtt";
+    else if (websocket)
+        activeChannel = "websocket";
+    transport["active_channel"] = activeChannel;
     transport["mqtt_broker"] = readPreference("MQTT_SERVER", MQTT_SERVER);
     transport["websocket_host"] = readPreference("BACKEND_HOST", BACKEND_HOST);
     transport["control_plane_fail_open"] = owner_->controlPlaneFailOpen_;
@@ -143,7 +157,7 @@ String BackendAgentStatus::buildPayload() const
     return output;
 }
 
-String BackendAgentStatus::buildStatusPayload()
+String BackendAgentStatus::buildStatusPayload() const
 {
     return buildPayload();
 }

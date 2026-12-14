@@ -16,6 +16,15 @@ TinyGsm &getModem()
     return modem;
 }
 
+namespace
+{
+String activeGsmProvider;
+String activeGsmApn;
+}
+
+String gsmProvider() { return activeGsmProvider; }
+String gsmApn() { return activeGsmApn; }
+
 /** @brief Implements startSIM. */
 bool startSIM()
 {
@@ -68,6 +77,7 @@ bool connectGSM(uint8_t maxAttempts)
     {
         retries++;
         auto simOperator = getModem().getProvider();
+        activeGsmProvider = simOperator;
         SerialMon.println("[GSM] Nha mang GSM: " + simOperator);
         appPrefs().begin("myPrefs", true);
         String apn = appPrefs().getString("APN", String(APN));
@@ -85,6 +95,7 @@ bool connectGSM(uint8_t maxAttempts)
             else
                 apn = "v-internet";
         }
+        activeGsmApn = apn;
 
         SerialMon.println("[GSM] Dang ket noi mang GSM...");
         if (getModem().isNetworkConnected())
