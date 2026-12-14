@@ -74,12 +74,14 @@ namespace
         const int checksumMarker = sentence.lastIndexOf('*');
         if (checksumMarker < 1 || checksumMarker + 2 >= sentence.length())
             return;
-        uint8_t checksum = 0;
+        std::byte checksum{};
         for (int i = 1; i < checksumMarker; ++i)
-            checksum ^= static_cast<uint8_t>(sentence[i]);
+            checksum ^= std::byte{static_cast<unsigned char>(sentence[i])};
         char *end = nullptr;
-        const auto expected = strtoul(sentence.c_str() + checksumMarker + 1, &end, 16);
-        if (end != sentence.c_str() + checksumMarker + 3 || expected != checksum)
+        
+        if (const auto expected = strtoul(sentence.c_str() + checksumMarker + 1, &end, 16);
+            end != sentence.c_str() + checksumMarker + 3
+            || expected != std::to_integer<unsigned long>(checksum))
             return;
         updateNmeaTelemetry();
         if (sentence.startsWith("$GPGGA,") || sentence.startsWith("$GNGGA,"))
