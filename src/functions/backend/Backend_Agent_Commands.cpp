@@ -8,6 +8,7 @@
 #include <esp_system.h>
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <vector>
 
 namespace
@@ -18,7 +19,7 @@ void appendJsonString(String &output, const String &value)
     output += '"';
     for (size_t index = 0; index < value.length(); ++index)
     {
-        const uint8_t ch = static_cast<uint8_t>(value[index]);
+        const auto ch = static_cast<uint8_t>(value[index]);
         if (ch == '"' || ch == '\\')
         {
             output += '\\';
@@ -32,8 +33,9 @@ void appendJsonString(String &output, const String &value)
         else if (ch < 0x20)
         {
             output += "\\u00";
-            output += hex[ch >> 4];
-            output += hex[ch & 0x0f];
+            const std::byte byte{ch};
+            output += hex[std::to_integer<unsigned int>(byte >> 4)];
+            output += hex[std::to_integer<unsigned int>(byte & std::byte{0x0f})];
         }
         else output += static_cast<char>(ch);
     }
@@ -125,19 +127,25 @@ bool verifyEnvelope(JsonObjectConst envelope, const String &key)
     if (!info) return false;
     std::array<uint8_t, 32> digest{};
     if (mbedtls_md_hmac(info, reinterpret_cast<const uint8_t *>(key.c_str()), key.length(),
-                        reinterpret_cast<const uint8_t *>(canonical.c_str()), canonical.length(), digest.data()) != 0)
+                        reinterpret_cast<const uint8_t *>(canonical.c_str()), canonical.length(),
+                        digest.data()) != 0)
         return false;
-    uint8_t mismatch = 0;
+    std::byte mismatch{};
     for (size_t i = 0; i < digest.size(); ++i)
     {
-        const char expected = "0123456789abcdef"[(digest[i] >> 4) & 0x0f];
-        const char expectedLow = "0123456789abcdef"[digest[i] & 0x0f];
-        const char high = supplied[i * 2] | 0x20;
-        const char low = supplied[i * 2 + 1] | 0x20;
-        mismatch |= static_cast<uint8_t>(expected ^ high);
-        mismatch |= static_cast<uint8_t>(expectedLow ^ low);
+        const auto digestValue = std::to_integer<unsigned int>(std::byte{digest[i]});
+        const std::byte expected{static_cast<unsigned char>(
+            "0123456789abcdef"[(digestValue >> 4) & 0x0f])};
+        const std::byte expectedLow{static_cast<unsigned char>(
+            "0123456789abcdef"[digestValue & 0x0f])};
+        const std::byte high = std::byte{static_cast<unsigned char>(supplied[i * 2])}
+                               | std::byte{0x20};
+        const std::byte low = std::byte{static_cast<unsigned char>(supplied[i * 2 + 1])}
+                              | std::byte{0x20};
+        mismatch |= expected ^ high;
+        mismatch |= expectedLow ^ low;
     }
-    return mismatch == 0;
+    return mismatch == std::byte{};
 }
 }
 
@@ -162,11 +170,11 @@ void BackendAgentCommands::handleCommand(const String &source, const String &mes
     {
         const String name = payload["name"] | String();
         const String host = payload["host"] | String();
-        const uint16_t port = payload["port"] | 0;
+        const uint16_t port = payload["port"] | uint16_t{0};
         const String username = payload["username"] | String();
         const String password = payload["password"] | String();
-        const String mountpoint = payload["mountpoint"] | String();
-        if (name.isEmpty() || !configureRoverNtrip(host, port, username, password, mountpoint))
+        if (const String mountpoint = payload["mountpoint"] | String();
+        name.isEmpty() || !configureRoverNtrip(host, port, username, password, mountpoint))
         {
             publishCommandResult(owner_, source, commandId, false, "invalid NTRIP configuration or NVS write failed");
             return;
@@ -197,9 +205,9 @@ void BackendAgentCommands::handleCommand(const String &source, const String &mes
     {
         // Erase both the default NVS partition (network/NTRIP settings) and
         // the dedicated agent_state partition (identity and device keys).
-        const esp_err_t stateErased = nvs_flash_erase_partition("agent_state");
         const esp_err_t appErased = nvs_flash_erase();
-        if (stateErased != ESP_OK || appErased != ESP_OK)
+        if (const esp_err_t stateErased = nvs_flash_erase_partition("agent_state");
+            stateErased != ESP_OK || appErased != ESP_OK)
         {
             publishCommandResult(owner_, source, commandId, false, "could not erase all NVS partitions");
             return;
@@ -207,7 +215,6 @@ void BackendAgentCommands::handleCommand(const String &source, const String &mes
         publishCommandResult(owner_, source, commandId, true, "all NVS partitions erased; rebooting unprovisioned");
         delay(500);
         esp_restart();
-        return;
     }
     if (type != "device.provision" && type != "PROVISION_DEVICE")
     {

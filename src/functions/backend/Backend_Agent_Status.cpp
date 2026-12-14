@@ -109,7 +109,12 @@ void BackendAgentStatus::appendTransportStatus(JsonDocument &doc,
     JsonObject transport = doc.createNestedObject("transport_status");
     transport["mqtt_connected"] = mqtt;
     transport["websocket_connected"] = websocket;
-    transport["active_channel"] = mqtt ? "mqtt" : websocket ? "websocket" : "none";
+    const char *activeChannel = "none";
+    if (mqtt)
+        activeChannel = "mqtt";
+    else if (websocket)
+        activeChannel = "websocket";
+    transport["active_channel"] = activeChannel;
     transport["mqtt_broker"] = readPreference("MQTT_SERVER", MQTT_SERVER);
     transport["websocket_host"] = readPreference("BACKEND_HOST", BACKEND_HOST);
     transport["control_plane_fail_open"] = owner_->controlPlaneFailOpen_;
@@ -152,7 +157,7 @@ String BackendAgentStatus::buildPayload() const
     return output;
 }
 
-String BackendAgentStatus::buildStatusPayload()
+String BackendAgentStatus::buildStatusPayload() const
 {
     return buildPayload();
 }
